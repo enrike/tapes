@@ -7,24 +7,88 @@ to do:
 
 */
 
-DoTask {
-	var task, itercount, sttime;
-	var <name, <>function, <>sleep, <>random, <defer, <iter, <when, <then, <clock, <>verbose;
+DoTimeLine {
+	var timeout=10, sl, win, task, task2, running, txt;//, sttime;
 
-	*new {| name="", function, sleep=1, random=0, defer=0, iter=inf, when=true, then, clock=0, verbose=1|  // systemdir
-		^super.new.initDo(name, function, sleep, random, defer, iter, when, then, clock, verbose);
+	*new { |name="_do"|
+		^super.new.init(name)
 	}
 
-/*	update {| name="", function, sleep=1, random=0, defer=0, iter=inf, when=true, then, clock=0, verbose=1|
-		this.initDo(name, function, sleep, random, defer, iter, when, then, clock, verbose);
+	init { |name|
+		{
+			win=Window(name, 200@30).alwaysOnTop=true;
+			win.view.decorator = FlowLayout(win.view.bounds);
+			win.view.decorator.gap=2@2;
+			sl=Slider(win, 165@25);
+			txt = TextField(win, 25@25);
+			win.front;
+			win.onClose = {
+				task.stop;
+				task.free;
+				task = nil;
+				task2.stop;
+				task2.free;
+				task2 = nil;
+				running = false;
+			};
+		}.defer;
+		running = true;
+	}
+
+	close {
+		win.close
+	}
+
+	restart {|timeout|
+		var step = timeout/20; // N steps
+		if (running, {
+			//["restart", timeout].postln;
+			task.stop;
+			task2.stop;
+			timeout = timeout.max(1);
+			{
+				sl.value = 0;
+				txt.value = timeout.asInteger.asString;
+			}.defer;
+
+			task2 = Task({
+				inf.do{|n|
+					//[timeout/100.0, 1/timeout].postln;
+					{txt.value = (timeout-n).asInteger.asString}.defer;
+					1.wait
+				};
+			}).start; // now run it
+
+			task = Task({
+				inf.do{
+					//[timeout/100.0, 1/timeout].postln;
+					{sl.value = sl.value + 0.05}.defer;
+					step.wait
+				};
+			}).start; // now run it
+		})
+	}
+}
+
+
+DoTask {
+	var task, itercount, sttime, <timeline;
+	var <name, <>function, <>sleep, <>random, <defer, <iter, <when, <then, <clock, <>verbose;
+
+	*new {| name="", function, sleep=1, random=0, defer=0, iter=inf, when=true, then, clock=0, verbose=0, tl=0|  // systemdir
+		^super.new.initDo(name, function, sleep, random, defer, iter, when, then, clock, verbose, tl);
+	}
+
+	/*	update {| name="", function, sleep=1, random=0, defer=0, iter=inf, when=true, then, clock=0, verbose=1|
+	this.initDo(name, function, sleep, random, defer, iter, when, then, clock, verbose);
 	}*/
 
-	stop { task.stop }
-	pause { task.stop }
+	kill { task.stop; try{timeline.close} } //the naming is not the best. kill?
+	stop { task.stop } //  should be called stop
 	start { task.start }
 	resume { task.resume }
 	//reset { task.reset}
-	shutup {|flag=false|verbose = flag.asInteger}
+	shutup {|flag=false| verbose = flag.asInteger}
 	isPlaying { ^task.isPlaying }
 
 	once {
@@ -33,13 +97,16 @@ DoTask {
 
 	reset {
 		("reset" + name).postln;
-		task.reset
+		task.reset;
+		task.resume;
 		/*task.stop;
 		{task.reset}.defer(0.05);
 		{task.start}.defer(0.1);*/ // needed?
 	}
 
-	initDo {|aname, afunction, asleep, arandom, adefer, aiter, awhen, athen, aclock, averbose|
+	//seti {|i| itercount = i} // to be able to bring the task to a given position at any point
+
+	initDo {|aname, afunction, asleep, arandom, adefer, aiter, awhen, athen, aclock, averbose, atl|
 		name = aname;
 		function = afunction;
 		sleep = asleep;
@@ -65,7 +132,7 @@ DoTask {
 		procs[name.asSymbol][0].stop;
 		procs.removeAt(name.asSymbol)
 		});*/
-		if (task.notNil, {task.stop});
+		if (task.notNil, {task.kill});
 
 		clock ?? clock = TempoClock; // default
 
@@ -73,6 +140,9 @@ DoTask {
 			block {|break| // this block runs on task.start
 				inf.do{
 					if (when.value.asBoolean, { //go
+
+						if (atl.asBoolean, {timeline = DoTimeLine(name) });
+
 						iter.do{|index|
 							var wait = sleep.asString.asFloat; // reset each time
 							var time = ""+Date.getDate.hour++":"++Date.getDate.minute++":"++Date.getDate.second;
@@ -87,16 +157,18 @@ DoTask {
 
 							if (random.isArray,{
 								if (random[1].isArray, {
-									wait = random[0].wchoose(random[1]) ; // {values}, {chances}
+									wait = wait + random[0].wchoose(random[1]) ; // {values}, {chances}
 								}, {
-									wait = random.choose; // {n1, n2, n3}
+									wait = wait + random.choose; // {n1, n2, n3}
 								})
 							},{
 								wait = wait + random.asFloat.rand2
 							});// rand gets added to sleep
 
 							if (verbose.asInteger==1, {//procs[name.asSymbol][4]==1, { // verbose
-								("_do:"+name++time+elapsed+(index.asInteger+1)++":"++iter+"wait"+wait).postln});
+								("_do:"+name++time+elapsed+(index.asInteger+1)++":"++iter+"wait for next _do in"+wait).postln;});
+
+							if (timeline.notNil, {timeline.restart(wait)});
 
 							wait.max(0.005).wait;
 						};
@@ -108,10 +180,10 @@ DoTask {
 
 			then.value; // last will
 			("-- done with"+name).postln;
-			task.stop; //procs[name.asSymbol][0].stop;
+			task.kill; //procs[name.asSymbol][0].stop;
 			//procs.removeAt(name.asSymbol)
 
-		}, clock); // end definition of task
+		}, clock).pause; // end definition of task
 
 		//procs.add(name.asSymbol -> [atask, function, sleep, random, verbose, 0]);// to keep track of them
 		sleep = sleep;

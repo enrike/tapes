@@ -3,7 +3,7 @@
 
 Tape{
 
-	var <id, <player, <curpos, <loops= -1, out=0, sttime, markers, markerindex=0, fps=12;
+	var <id, <player, <curpos, <loops= -1, out=0, sttime, markers, fps=12;
 	var buf, st=0, end=1, vol=0, rate=0, pan=0, len=0, dur=0, dir=1, wobble=0, brown=0, vib; // state variables hidden
 	var memrate=0; // to store rate while stopped
 	var <>del=0.02; //time in between two consecutive p.set. required by gates
@@ -26,8 +26,6 @@ Tape{
 		sttime = Process.elapsedTime;
 
 		markers = Dictionary.new;
-		//markerFunc = {};
-
 		xloopF = {};
 		xdoneF = {};
 		loopOSC.free;
@@ -45,14 +43,12 @@ Tape{
 		playheadOSC.free;
 		playheadOSC = OSCdef(\playhead++id, {|msg, time, addr, recvPort|
 			if (id==msg[2], {
-				var nextmark = markers.keys.asArray.sort.wrapAt(markerindex);
 				curpos = msg[3];
-				if (nextmark.notNil, {
-					if (curpos.equalWithPrecision(nextmark.asFloat, 0.5/(buf.duration*(fps)) ), {
-						markers[nextmark].value(curpos);
-						markerindex = markerindex + 1;
+				markers.keysValuesDo { |key, func|
+					if (curpos.equalWithPrecision(key.asFloat, 0.5/(buf.duration*(fps)) ), {
+						func.value(curpos);
 					});
-				});
+				}
 			});
 		}, '/pos'); // this might be not the most efficient way to do it. better /pos++id ??
 
@@ -99,19 +95,25 @@ Tape{
 	}
 
 	xdone {|func| xdoneF = func }
-	xloop {|func| xloopF = func }
+	xloop {|func| xloopF = func } // it should only fire once
 
 	redoplayer {
 		if (player.isNil, {
+			"redo player".postln;
 			Routine.run { // INSIDE A ONE SHOT ROUTINE TO BE ABLE TO SYNC
 				try{player.free}; // silently
 				if (buf.isNil, {buf=Buffer()}); // just give the player something to chew
+				//Server.default.bind {
 				player = Synth.tail(Server.default, \rPlayerLoop,
 					[\buffer, buf, \start, st, \end, end, \amp, vol, \rate, memrate,
 						\pan, pan, \index, id, \out, out, \fps, fps,
 						\dir, dir, \wobble, wobble, \brown, brown, \vib, vib ]);
+				//};
+				/*[\buffer, buf, \start, st, \end, end, \amp, vol, \rate, memrate,
+				\pan, pan, \index, id, \out, out, \fps, fps,
+				\dir, dir, \wobble, wobble, \brown, brown, \vib, vib ].postln;*/
 				Server.default.sync;// wait til is allocated
-			}
+			};
 		})
 	}
 
@@ -211,6 +213,7 @@ Tape{
 		data[\vibrato] = vib;
 		data[\verbose] = verbose;
 		data[\out] = out;
+		data[\markers] = markers;
 		^data;
 	}
 
@@ -228,6 +231,28 @@ Tape{
 		value = curpos + value + random.asFloat.rand2;
 		value = value.clip(st,end);
 		this.go(value);
+	}
+
+	chop {|repeat=3, start=0.5, len=100, trans=0|
+		var nextdefer = 0;
+		/*var adur = len / ((buf.numFrames/buf.sampleRate)*1000 ); // from millisecs to 0-1
+		this.frame(start, start+adur);
+		this.play(repeat);*/
+		[\chop, repeat, start, len].postln;
+		if (trans.isNil, {trans=1.0.rand}); // rand if nil
+		if (len.isNil, {len=1000.rand}); // rand if nil
+		start.asArray.do{|point, i|
+			{
+				var adur = len.asArray.wrapAt(i) / ((buf.numFrames/buf.sampleRate)*1000 ); // from millisecs to 0-1
+				["actual chop starts", i, point, len.asArray.wrapAt(i), repeat.asArray.wrapAt(i)].postln;
+				this.frame(point, point+adur);
+				this.rate(trans.asArray.wrapAt(i).midiratio);
+				this.play(repeat.asArray.wrapAt(i));
+			}.defer(nextdefer/1000); // schedule when the previous ends. first is instant
+			nextdefer.postln;
+
+			nextdefer = nextdefer + (len.asArray.wrapAt(i) * repeat.asArray.wrapAt(i) * trans.asArray.wrapAt(i).midiratio);
+		}
 	}
 
 	gost {this.go(st)}
@@ -322,6 +347,11 @@ Tape{
 		player.set(\dir, value)
 	}
 
+	raterelative {|value=nil, random=0, time=0|
+		value = rate + value;
+		this.rate(value, random, time)
+	}
+
 	rate {|value=nil, random=0, time=0|
 		if (value.notNil, {
 			value = value + random.asFloat.rand2;
@@ -330,8 +360,7 @@ Tape{
 
 			memrate = rate;
 			rate = value;
-			//if (rate==0, {this.vol(0, time:time)}, {this.vol(vol, time:time)});
-			this.post("rate", rate);
+			//this.post("rate", rate);
 		}, {
 			^rate
 		})
@@ -342,7 +371,7 @@ Tape{
 	}
 
 	// mirror? boomerang??
-	scratch {|target=0, tIn=1, tStay=0.5, tOut=1| // boomerang like pitch change
+	warp {|target=0, tIn=1, tStay=0.5, tOut=1| // boomerang like pitch change
 		var restore = rate;//
 		this.rate(target, time:tIn);
 		{this.rate(restore, time:tOut)}.defer(tIn+tStay);
@@ -379,6 +408,8 @@ Tape{
 		});
 
 		player.set(\start, st, \end, end);
+		//player.set(\trig, 0);
+		//{ player.set(\trig, 1) }.defer(del);
 		//[st, end].postln;
 		this.post("frame", st.asString+"-"+end.asString);
 		this.updateframepoints; //only if w open
@@ -434,11 +465,13 @@ Tape{
 	play {|value=inf|
 		loops = 0; // reset count
 		targetloops = value;
-		//targetloops.postln;
 		this.redoplayer;
 		if(memrate==0, {memrate=rate}); //otherwise it wont play
 		if(memrate==0, {memrate=1});
+
 		this.rate(memrate); // retrieve stored value
+		//player.set(\trig, 0);
+		//{ player.set(\trig, 1) }.defer(del);
 	}
 
 	dcoffset {|value=1|
@@ -477,7 +510,7 @@ Tape{
 		this.frame(st, end);
 	}
 
-	rmove {|range=1|
+	rmove {|range=1.0|
 		var pos = range.rand;
 		this.frame(pos, pos+(end-st)); //keep len
 	}

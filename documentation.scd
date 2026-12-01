@@ -10,15 +10,26 @@ note that it expects STEREO samples
 
 //////////////////////////////
 // quick "how to use" guide //
-Tapes(this, "~/Mahaigaina/audio/00works/"); // prepare the system and load all samples from this folder. must wait until loaded to continue
+Tapes(this, "~/Mahaigaina/audio/00works/"); // prepare the system and load all samples from this folder. We must wait until all sounds are loaded to continue
 _add(4); // create 4 players
 _play;
 //////////////////////////////
 
 
 
+/* note of file names and paths
+beware that any filename containing a string used by Tapes might cause problems. for eg: "file_new.flac" will clash with the _new command. I guess
+there is some clever way to avoid this (don't evaluate anything within quotes, for eg), any tips are welcome
+*/
+
+
+/* AVAILABLE COMMANDS
+*/
 
 _verbose(1) // will post extra log information
+
+
+Tapes(this, "~/Mahaigaina/audio/00works/", action:{"-------------done new Tapes--------------".postln})
 
 
 
@@ -28,21 +39,21 @@ _verbose(1) // will post extra log information
 // if more tape players than sound files it wraps
 _add; // adds one new tape player (with rate 0) at current group
 _add(5)// adds 5 new tape players
-_add(3, _0) // adds 3 tape players copying tape players 0's state
+_add(3, _t0) // adds 3 tape players copying tape players 0's state
 _add(1, 1008) // you can also pass the player's id
-_0.copy(_1) // tape player 0 copies tape player 1's state (here you cannot pass the id)
+_t0.copy(_t1) // tape player 0 copies tape player 1's state (here you cannot pass the id)
 
 // shortcut to create tapes, create a group and asign a buffer
 _new(2, 1, \base) // create two players playing buffer 1 at group \base (and create \base if not there)
 
 _group // all tape players in current group
-_1 // individual tape players _0, _1, _2, _3, etc... in current group (read below details about this functionality)
+_t1 // shortcut to individual tape players _t0, _1, _2, _3, etc...(until _t19) in current group (read below details about this functionality)
 _id(1008) // returns the instance of the tape with that ID
 _where(1008)// returns the position of tape with that id in current group 0,1,2...
 
 _info // returns internal states for all available tape players in a dictionary
 _info(1) // same as above but it also posts the content to the console in a human friendly format
-_2.state // returns a dictionary with the state of tape player 2, etc...
+_t2.state // returns a dictionary with the state of tape player 2, etc...
 
 _all // flat array with all players in all groups
 _hm // how many players exist
@@ -66,12 +77,14 @@ _usegroup // if no arg it defaults to \default group
 _ug //shortcut to _usegroup
 //_useall // use all groups
 _removegroup(\dirty) // removes the group and kills all players in it
-//_togroup(_1, \dirty) //move _1 from current group to group \a
+//_togroup(_t1, \dirty) //move _t1 from current group to group \a
 //_whichgroup(1001) // by ID
 _mergegroups // merge all players to group \default and run a usegroup(\default) command to swith to default
+_ggui // opens up a GUI to control some parameters of the current available groups
 
-_allstop // stop all tapes in all groups
-_allplay // play all tapes in all groups
+_stopall // stop all tapes in all groups
+_playall // play all tapes in all groups
+_volall(0, t:10) //etc...
 
 // and example of using groups ///
 _add; // creates a tape in \default
@@ -96,10 +109,11 @@ _plot(4) // optional pass the buffer to draw on the background of the window. us
 
 // TIME
 _time // how many secs since Tapes() was run
-_time(_0) // how many secs since _0 was created
+_time(_t0) // how many secs since _t0 was created
 _time(\mydo) // how many secs since \mydo do task was created
 _mins // same as above but in minutes
-_secs // same as _time
+_secs // equivalent to _time
+
 
 
 //  BUFFERS // *beware that Tapes assumes STEREO samples*
@@ -112,7 +126,7 @@ _loadfiles("some/directory/somefile.wav");// load this file only
 _loadfiles( ["some/file.wav", "another/file.wav"] );// load array of files
 _normalize // normalise buffers
 _bufs // list with available buffers
-_curbufs // posts [tape, buffer] for each tape. eg: _0, blah.wav, etc...
+_curbufs // posts [tape, buffer] for each tape. eg: _t0, blah.wav, etc...
 _bufinfo // posts bank, index and name of available buffers
 _buf(5) // asign buffer 5 of current buffer bank to all players in current group
 _buf([0,2,5]) // randomly choose between those buffers and assign
@@ -150,6 +164,8 @@ _write(\newbuf) // writes this buffer into a file in the supercollider's default
 _write // writes all
 _recbufs[\newbuf] // to access the recbufs. it is a dictionary. for eg _recbufs[\newbuf].normalize
 
+// note that _preparerec -> _rec -> _new/_add is not the same as _preparerec -> _new/_add -> _rec. The second will feedback
+
 
 ///////////////////////////////////////////////////////////////////////////////////
 // global controls. control ALL tape players *in current group* at the same time //
@@ -175,6 +191,7 @@ _rate(0.8)  // sets rate. if rate is not 0 the tape will play
 _wobble(0.27) // rand fluctuation in rate
 _brown(0.7) // brownian fluctuation in rate
 _vibrato(value:3, depth:0.04, ratev:0.01, depthv:0.02)
+_vibgui // pops a GUI to control _vibrato, _brown and _wooble
 
 _frame(0, 0.01) // set loop frame start and end. in 0 to 1 range
 _st(0.5) // frame start
@@ -185,7 +202,7 @@ _move(0.5) // move frame start point to that position and try to maintain the fr
 _moveby(-0.01) // move frame start and end point by that amount
 _go(0.5) // send playhead to point in sample (only works if >st and <end)
 
-_asr(vol:1, attack:0.01, sustain:0.5, release:0.1); // attack time to vol, stay sustain, release time
+_asr(vol:1, attack:0.01, sustain:0.5, release:0.1); // attack time to vol, stay sustain, release time in milisecs
 _trans(-2)// transpose pitch by n semitones
 
 // slicer-like behaviour (http://github.com/enrike/slicer)
@@ -193,7 +210,12 @@ _trans(-2)// transpose pitch by n semitones
 _slice(sttime:0.5, shift:2, grain:0.001, grainshift:1)
 _slicegui(300,600); // 2x 2D GUI with sliders to control _slice parameters
 
-_scratch // experimental. |target=0, tIn=1, tStay=0.5, tOut=1, offset=0| // boomerang-like pitch change
+//_scratch // experimental. |target=0, tIn=1, tStay=0.5, tOut=1, offset=0| // boomerang-like pitch change
+_warp(10,1,2,3) // will speed up to 10 in one sec, stay there 2 sec and back to previous pitch in 3 sec
+_warpto(0.5, 10,1,2,3) // same but in the middleof the process it will _go to 0.5 position
+_warpto // pasing a nil position will go to a random position
+
+_chop(repeat:5, start:0.5, len:100, trans:2) // play 5 times starting from 0.5 with 100 ms len trasposing 2 semitones up
 
 // RESET
 _reset // reset frame to 0-1, plays from 0, pitch to 1
@@ -203,6 +225,8 @@ _goend // go to frame end point
 _go // resets pos to 0 --> *SAME* happens with _pan, _rate, _vol. They reset to default value if no argument is passed
 _jump(0.01) // will move playhead by 0.01 from current position
 _sync(0) //sync all tapes in current group to the position of tape at index 0
+
+
 
 
 // store and retrieve named states. they dont get deleted from memory until the session ends
@@ -221,7 +245,7 @@ _control(\default, 300, 200) // specify size
 
 // search. identify which tape players are playing which sound file
 p = _search("Roll") //returns a list of tape players whose buffer contains this string in the file name. no case sensitive
-p.do({|lay| lay.vol(0.3)}) // do whatever with the search results
+p.do({|t| t.vol(0.3)}) // do whatever with the search results
 
 
 
@@ -297,15 +321,24 @@ _xloop({ _rrate }) // everytime one single tape crosses the loop point, all off 
 _xloop({|me| me.rrate})  // every individual xloop each changes ITS own rate. Others are not affected
 _xloop({|me, num| num.postln}) // it knows the loop count
 _xloop // this clears the xloop functions for everyone
-_0.xloop({|me| me.id.postln}) // individually too. (read below about this way to access individual tapes)
+_t0.xloop({|me| me.id.postln}) // individually too. (read below about this way to access individual tapes)
 
 // play loop done event: schedule an action when the _play(n) action is done. eg play(3) will trigger xdone after the 3rd loop when the tape stops
-_xdone({ "done playing loops".postln });
-_0.xdone({ "done playing loops".postln });
+_xdone({ "done playing lonew cue at 0.5ops".postln });
+_t0.xdone({ "done playing loops".postln });
 _play(5) // now run this and wait 5 loops
 
 _xdone({|me| me.postln}) // and so on
 _xdone // clears all
+
+// TO DO. implement a cue system where cur points can be added to curent sample
+// and a sustem to send the playhead to cues
+// cues could be named wuth a symbol
+_cue(\a, 0.5) // new cue at 0.5 in current sample at currrent bank
+_cue(3, \a, 0.5) // new cue at 0.5 in sample 3 at currrent bank
+_go(\a) // should jump to a que
+_savecues(\whatsever) // save to file???
+_loadcues(\whatever) // recover from file ???
 
 // markers define actions at specific point in the play of a tape
 _markers(0.5, {"we are half way through".postln}) //new marker at 0.5
@@ -313,7 +346,8 @@ _markers([0.1, 0.2, 0.3], {|pos| pos.postln}) // adds more markers. it only over
 _markers(0.1) // clears this marker
 _markers([0.1, 0.2]) // clears those markers
 _markers //clears all
-_0.markers(0.5, {"we are half way through".postln}) // and so on...
+_t0.markers(0.5, {"we are half way through".postln}) // and so on...
+_t0.info[\markers].keys // you can get at the position of the markers like this
 
 
 // MIDI. basic midi
@@ -330,7 +364,7 @@ _ccin(\v1, 0, {|v| _ug;_vol(v/127)}) // eg. nanokontrol slider 1 controls volume
 // SCHEDULING FUNCTIONS: _do //
 ///////////////////////////////
 
-// _do args are: name, function, sleep, random, defer, iter, when, then, verbose
+// _do args are: name, function, sleep, random, defer, iter, when, then, verbose, tl (timeline GUI)
 // args are explained below
 _do(\randpan, {_rpan}, 2); //loop run a function named \randpan every 2 secs
 _undo(\randpan) // kill \randpan
@@ -338,12 +372,15 @@ _undo([\randpa, \whatever]) // kill \randpan and \whatever
 _undo // kill all scheduled functions
 _undo(\randpan, d:10) // it can be deferred too
 
+// BEWARE that very running _undo(\blah) just before creating it again with _do(\blah, {}) may cause unexpected results
+// it is best to add a small defer to the _do like this _undo(\blah);_do(\blah, {}, d:0.1)
+
 _pause(\randpan, d:2) // pause \randpan
 _pause; // pause all
 _resume(\randpan, d:8) // resume \randpan
 _resume; // resume all
 _restart; // all
-_restart(\randpan) // start from the beginning
+_restart(\randpan) // start from the beginning (resets internal loop count)
 
 _does; //returns a dict with current _do tasks and posts it
 _does.keys // it is a fully functional dictionary btw
@@ -362,7 +399,7 @@ _do(\cycle, {"sequence".postln}, [1,2,3])
 // random: introducing swing. irregular sleeps
 _do(\randpan, {_rrate}, 15, random:2); // rand swing: the next sch will happen after 15 + rrand(-2,+2) secs
 
-_do(\randpan, {_rrate}, 15, random:[2,4,6]); // rand choose betwen given values every loop
+_do(\randpan, {_rrate}, 15, random:[2,4,6]); // rand choose between the given values every loop
 
 _do(\wrand, { // weight random
 	"two options".postln;
@@ -372,7 +409,7 @@ _do(\wrand, { // weight random
 _do(\spawn, {_rrate}, 3, defer:20); //wait 20 secs to start, then run every 3secs
 
 // num of iterations
-_do(\spawn, {_add(1,_0)}, 3, iter:10); //run every 3secs for 10 times then die
+_do(\spawn, {_add(1,_t0)}, 3, iter:10); //run every 3secs for 10 times then die
 
 // conditions: when
 z = 0;
@@ -403,6 +440,9 @@ _do(\silent, { // wont print its state every run. useful with quick and repetiti
 }, 0.2, verbose:0);
 _shutup // will set verbose to 0 in all tasks
 _shutup(1) // back to normal
+
+// time line like GUI window that helps visualising the next trigger
+_do(\showme, {"trigger".postln}, 4, tl:1)
 
 // which group of tapes to apply the commands to. it defaults to \default
 _newgroup(\noises); // create a group of tapes
@@ -510,61 +550,62 @@ _do(\run, {
 // control individual players //
 ////////////////////////////////
 
-// you can also control each player individually with _0, _1 etc...
-// beware that it is limited 20 tapes: to _0 to _19
-// _0 might point to different tapes depending on _currentgroup, so make sure you know which group you are working with
+// you can also control each player individually with _t0, _t1 etc...
+// beware that it is limited 20 tapes: to _t0 to _t19
+// _t0 might point to different tapes depending on _currentgroup, so make sure you know which group you are working with
+// beware that when if you run _ug(\blah) it takes some milisecs to update the value of _t0
 // I hardly use this so documentation might not be totally up to date
 // some functions might work slightly different from the global ones for technical reasons
 // if in doubt check the source code at Tape.sc
 
-_0 // is the same as _group[0] // current group's 0 item
+_t0 // is the same as _group[0] // current group's 0 item
 
 // GET
-_0.id;
-_1.id; // etc... _2, _3, ...
+_t0.id;
+_t1.id; // etc... _2, _3, ...
 
-_0.vol
-_0.info
-_0.file
-_0.buf
-_0.end
-_0.st
-_0.curpos // 0-1 playhead position
-_0.verbose
+_t0.vol
+_t0.info
+_t0.file
+_t0.buf
+_t0.end
+_t0.st
+_t0.curpos // 0-1 playhead position
+_t0.verbose
 
 // SET
-_0.buf( _bufs[1] ) // must pass the buffer like this in this case
-_0.vol(1)
-_0.pan(0) // -1 to 1
-_0.rate(1)
-_0.frame(0.1, 0.12) // st and end. range 0-1
-_0.len(1000) // in millisecs!!!
+_t0.buf( _bufs[1] ) // must pass the buffer like this in this case
+_t0.vol(1)
+_t0.pan(0) // -1 to 1
+_t0.rate(1)
+_t0.frame(0.1, 0.12) // st and end. range 0-1
+_t0.len(1000) // in millisecs!!!
 // and so on...
 
 // ACTIONS
-_0.play
-_0.fadein(100)
-_0.fadeout(5)
-_0.stop
-_0.go(0.7)
+_t0.play
+_t0.fadein(100)
+_t0.fadeout(5)
+_t0.stop
+_t0.go(0.7)
 // and so on...
 
 // memory
-_0.push
-_0.pop
+_t0.push
+_t0.pop
 
 // random
-_0.rframe //
-_0.rst
-_0.rend
-_0.rvol
-_0.rpan
-_0.rrate
-_0.rdir
-_0.bframe(0.01) // single step small random
+_t0.rframe //
+_t0.rst
+_t0.rend
+_t0.rvol
+_t0.rpan
+_t0.rrate
+_t0.rdir
+_t0.bframe(0.01) // single step small random
 
-_0.xloop = {me.id.postln}
-_0.xdone
-_0.markers
+_t0.xloop = {me.id.postln}
+_t0.xdone
+_t0.markers
 
 // and so on...

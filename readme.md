@@ -2,15 +2,15 @@ Tapes by www.ixi-audio.net
 
 ![tape](https://github.com/enrike/tapes/blob/master/tape.png)
 
-Supercollider based sample loop system. I use it to control many layers of tape-loop-like machines at the same time
+A Supercollider based sample loop system. I use it to control many layers of tape-loop-like "machines" at the same time. It implements a set of commands as a minilang.
 
-check the documentation.scd file for usage example and the youtube demo https://youtu.be/JTLaD4jMjrI.
+Check the documentation.scd file for usage example and the youtube demo https://youtu.be/JTLaD4jMjrI 
 
 For instance, to create and play 4 tapes:
 
-Tapes(this)
+Tapes(this) 
 
-_loadfiles(/path/to/sound/files/)
+_loadfiles(/path/to/sound/files/) 
 
 _add(4)
 

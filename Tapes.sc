@@ -4,7 +4,7 @@
 
 Tapes {
 
-	var server, <path, <bufs, <sfs, <ps, <procs, <onsets;
+	var server, <path, <bufs, <cues, <sfs, <ps, <procs, <onsets;
 	var plotwin=nil, plotview, drawview, plotwinrefresh;
 	var controlGUI, <views;
 	//var buses, <compressor;
@@ -41,6 +41,7 @@ Tapes {
 
 		currentbank = \default; //
 		bufs = Dictionary[currentbank -> List.new];
+		cues = Dictionary[currentbank -> List.new]; // mirrors banks
 
 		recbufs = Dictionary.new;
 		rsynths = Dictionary.new;
@@ -65,25 +66,25 @@ Tapes {
 
 
 	lang {|main, sym="_"|
-			// this is to be able to use a symbol (like _) instead of ~tapes. and symbol2 (eg _2) instead of ~tapes.grouplists[currengroup][2]
+		// this is to be able to use a symbol (like _) instead of ~tapes. and symbol2 (eg _2) instead of ~tapes.grouplists[currengroup][2]
 		var globalvar = "~tapes";
 
 		// list with all the commands defined by Tapes
 		var keywords = [
-			"allstop", "allplay",
+			"stopall", "playall", "volall",
 			"add", "new", "kill", "killall", "asignbufs", "loadfiles", "removebuf",
 			"buf", "curbufs", "bufinfo", "normalize", "dcoffset",
 			"one", "it", "some", "them", "info", "verbose", "plot", "control", "hm",
-			"scratch", "pause", "solo", "fwd", "bwd", "dir", "reverse", "volu", "vold", "vol",
-			"fadein", "fadeout", "mute", "rwd", "trans", "xloop", "xdone", "markers", "fps",
+			"scratch", "pause", "solo", "fwd", "bwd", "dir", "reverse", "volu", "vold", "vol", "pinpan",
+			"fadein", "fadeout", "mute", "rwd", "trans", "xloop", "xdone", "markers", "fps", "warp", "warpto",
 			"pan", "rate", "wobble", "brown", "vibrato", "reset", "shot", "out", "stop", "play", "sync",
 			"frame", "st", "move", "moveby", "jump", "end", "go", "gost", "goend", "dur", "len", "env", "asr",
 			"push", "pop", "save", "load", "search", "id", "where",
 			"rbuf", "rrate", "rpan", "rframe", "rdir", "rvol", "rgo", "rst", "rend", "rlen", "rmove", "rand",
 			"bframe", "bmove", "bpan", "brate", "bvol", "bpan", "bgo", "spread",
 			//"comp", "thr", "slb", "sla",
-			"do", "undo", "does", "dogui", "pause", "resume", "shutup", "restart",
-			"slice", "slicegui", "vibgui",
+			"do", "undo", "does", "dogui", "pause", "resume", "shutup", "restart", "start",// "seti",
+			"slice", "slicegui", "vibgui", "chop",
 			"group", "groups", "mergegroups", "usegroup", "ug", "currentgroup", "newgroup",
 			"killgroup", "all", "ggui",
 			"bank", "banks", "mergebanks", "usebank", "currentbank", "newbank", "removebank",
@@ -100,7 +101,7 @@ Tapes {
 			});
 			20.reverseDo({|num| // reverse to avoid errors with index > 1 digit
 				var dest = globalvar++".grouplists[\\"++currentgroup++"]"++"["++num.asString++"]";
-				code = code.replace(sym++num.asString, dest); // _2 --> ~tapes.grouplists[\whatever][2]
+				code = code.replace(sym++"t"++num.asString, dest); // _2 --> ~tapes.grouplists[\whatever][2]
 			});
 
 			code = code.replace("", ""); // THIS MUST BE HERE OTHERWISE THERE IS SOME WEIRD BUG
@@ -118,8 +119,8 @@ Tapes {
 				RecordBuf.ar(signal, bufnum, doneAction: Done.freeSelf, loop: loop);
 			}).load;
 
-			SynthDef( \rPlayerLoop, { arg out=0, buffer=0, amp=1, pan=0, start=0, end=1, rate=0, dir=1, dcoffset=0,
-				index=0, trig=0, reset=0, fps=30,
+			SynthDef( \rPlayerLoop, { arg out=0, buffer=0, amp=1, pan=0, start=0, end=1, rate=0, dir=1,
+				index=0, trig=0, reset=0, fps=30, hpf=20,
 				wobble=0, amplag=0, ratelag=0, panlag=0, wobblelag=0, brown=0, brownlag=0,
 				vib = #[1,1,0,0,0,0,0], viblag=0;
 
@@ -136,12 +137,13 @@ Tapes {
 				phasor = Phasor.ar( trig, rate * BufRateScale.kr(buffer), start*dur, end*dur, resetPos: reset*dur);
 
 				//SendReply.ar( HPZ1.ar(HPZ1.ar(phasor).sign), '/xloop', 1, index); //loop point
-				SendReply.ar( Trig.ar(phasor >= ( (end*dur) - 1)), '/xloop', 1, index); // loop point
+				SendReply.ar( Trig.ar(phasor >= ( (end*dur) - 1)), '/xloop', 1, index); // loop point. should only fire once
 
 				// (end-start)*dur
 				SendReply.kr( LFPulse.kr(fps, 0), '/pos', phasor/dur, index); //fps 12
 
-				#left, right = (BufRd.ar( 2, buffer, phasor ) + DC.ar(dcoffset)) * amp;
+				#left, right = LeakDC.ar( BufRd.ar( 2, buffer, phasor) * amp); //LeakDC.ar instead of HPF?
+				//#left, right = HPF.ar( BufRd.ar( 2, buffer, phasor) * amp, hpf); //high pass to clean DC offsets
 				Out.ar(out, Balance2.ar(left, right, pan));
 			}).load;
 
@@ -248,21 +250,24 @@ Tapes {
 			try {
 				if (PathName.new(apath).isFile, { // string with path to a single file
 					files = List.newUsing( SoundFile.collect(apath) );
+					//files = [PathName.new(apath)];
 				}, {
 					if (PathName.new(apath).isFolder, { // if a folder apply wildcards
 						files = List.newUsing( SoundFile.collect( apath++Platform.pathSeparator++"*") );
+						//files = PathName.new(apath).files;
 					})
 				});
-			} {|er|
+			} {|er| // array of file paths
 				apath.do{|pa, i|
 					if (PathName.new(pa).isFile, {
-						files.add( SoundFile.collect(pa)[0] ); // for some reason collect() processes paths different than new()
+						files.add( SoundFile.collect(pa)[0] ); // for some reason collect() processes paths different
+						//files.add( [PathName.new(apath)] );
 					})
 				}
 			};
 
 			if (files.size < 1, {
-				"no files found!".postln;
+				"NO FILES FOUND!!!!!!".postln;
 			}, {
 
 				if (overwrite==1, {
@@ -276,7 +281,8 @@ Tapes {
 				files.size.do({ arg n; // load ALL buffers
 					var buf = Buffer.read(server, files.wrapAt(n).path,
 						action:{
-							("... loaded"+PathName(files.wrapAt(n).path).fileName).postln;
+							bufs[target] = bufs[target].add( buf );
+							("... loaded"+PathName(files.wrapAt(n).path).fileName+ "@ bank"+ target + ":" + (bufs[target].size-1)).postln;
 							if (n>=(files.size-1), {
 								"--------------------------".postln;
 								"... DONE LOADING FILES!".postln;
@@ -285,7 +291,7 @@ Tapes {
 							});
 						}
 					);
-					bufs[target] = bufs[target].add( buf )
+
 				});
 
 				("..." + sfs.size + "files available").postln;
@@ -311,8 +317,6 @@ Tapes {
 	hm {
 		^grouplists.values.flat.size
 	}
-	allstop {grouplists.values.flat.collect(_.stop)}
-	allplay {grouplists.values.flat.collect(_.play)}
 	mergegroups{|defer=0, d|
 		var target = currentgroup;
 		var players;
@@ -346,6 +350,26 @@ Tapes {
 		views.removeAt(name);
 		("removed group"+name).postln;
 	}
+
+	stopall {|defer=0, d|
+		defer = d?defer;
+		{
+			grouplists.values.flat.collect(_.stop)
+		}.defer(defer)
+	}
+	playall {|defer=0, d|
+		{
+			grouplists.values.flat.collect(_.play)
+		}.defer(defer)
+	}
+	volall {|value=0, random=0, time=0, defer=0, r=nil, t=nil, d=nil|
+		//|value=nil, random=0, time=0|
+		#random, time, defer = [r?random, t?time, d?defer];
+		{
+			grouplists.values.flat.collect(_.vol(value, random, time))
+		}.defer(defer)
+	}
+
 	id {|id| // return the tape whose ID==id
 		^this.all.select { |item| item.id==id }[0];
 	}
@@ -439,7 +463,7 @@ Tapes {
 					"warning: no buffers available!! run _loadfiles".postln;
 				});
 				lay = Tape.new(thebuffer);
-				("at group"+currentgroup+"in position @"++grouplists[target].size).postln;
+				("added tape at group"+currentgroup+"in position @"++grouplists[target].size).postln;
 				("-----------").postln;
 				grouplists[target].add(lay); // check if = is needed
 
@@ -553,7 +577,7 @@ Tapes {
 		grouplists[currentgroup].do({ |p| p.verbose = flag })
 	}
 
-	normalize {|lvl, target|
+	normalize {|lvl=1, target|
 		if (target.isNil, {
 			bufs[currentbank].collect(_.normalize(lvl))
 		}, { // default
@@ -583,6 +607,7 @@ Tapes {
 			grouplists[target].do({ |pl, index|
 				{
 					pl.buf(value);
+					try{(value.path.split($/).last + "--> group" + target + "tape" + index.asString).postln};
 					this.newplotdata(value, views[target][index], target); // if control is open then update display
 				}.defer(offset.asFloat.rand)
 		})}.defer(defer)
@@ -611,47 +636,17 @@ Tapes {
 
 	newplayer {|asynth| grouplists[currentgroup].do({ |pl| pl.newplayer(asynth)}) }
 
-	/*slice {|sttime, shift, grain, grainshift, offset=0, defer=0, o=nil, d=nil| // SLICER like behaviour
-	var target = currentgroup;
-	{
-	offset=o?offset;defer?d?defer;
 
-	if (sttime.notNil, { slicestate[0] = sttime }); // apply selective
-	if (shift.notNil, { slicestate[1] = shift });
-	if (grain.notNil, { slicestate[2] = grain });
-	if (grainshift.notNil, { slicestate[3] = grainshift });
+	chop {|repeat=3, start=0, len=0.05, trans=0, rl=0, offset=0, defer=0, o=nil, d=nil|
+		var target = currentgroup;
+		#offset, defer = [o?offset, d?defer];
+		{
+			grouplists[target].do{ |pl, index|
+				pl.chop(repeat, start, len, trans, rl, offset, 0, nil, nil, o);
+			}
+		}.defer(defer)
+	}
 
-	//slicestate = [sttime, shift, grain, grainshift];
-
-	grouplists[target].do({ |pl, index|
-	var mysttime = slicestate[0] + (index * (slicestate[1]/100.0));
-	var myendtime;// = mysttime + grain + (index * (grainshift/100.0));
-
-	if ( (mysttime<0) || (mysttime>1), { //st left, right
-	mysttime = mysttime % 1;
-	});
-
-	myendtime = mysttime + slicestate[2] + (index * (slicestate[3]/100.0));
-
-	if ( (myendtime<0) || (myendtime>1), { //end left, right
-	mysttime = mysttime % 1;
-	myendtime = mysttime + slicestate[2] + (index * (slicestate[3]/100.0));
-	});
-
-	if (myendtime<mysttime, { // reverse
-	var temp1=mysttime;
-	var temp2=myendtime;
-	mysttime = temp2;
-	myendtime = temp1;
-	});
-
-	{
-	pl.frame(mysttime, myendtime);
-	this.newselection(mysttime, myendtime, views[target][index], pl.buf, target);
-	}.defer(offset.asFloat.rand);
-	})
-	}.defer(defer)
-	}*/
 	slice {|sttime, shift, grain, grainshift, offset=0, defer=0, o=nil, d=nil| // SLICER like behaviour
 		var target = currentgroup;
 		{
@@ -728,7 +723,7 @@ Tapes {
 		var label;
 		var doslice = this;
 		var delta = 15;
-		var slicerw = Window("Slicer 4x", w@175).alwaysOnTop_(true);
+		var slicerw = Window("Slicer 4x:"+target, w@175).alwaysOnTop_(true);
 		var cols = [Color.grey,Color.white, Color.grey(0.7),Color.grey,Color.white, Color.yellow,nil,nil, Color.grey(0.7)];
 		var controls = [];
 		var target = currentgroup;
@@ -905,7 +900,10 @@ Tapes {
 	}
 
 	go {|value=1, random=0, offset=0, defer=0, r=nil, o=nil, d=nil|
-		this.action(\go, value, 0, 0, offset, defer, nil, nil, o, d);
+		//if (value.isNumber.not, {
+		//	value = cues[value]
+		//});
+		this.action(\go, value, 0, 0, offset, defer, r, nil, o, d);
 	}
 
 	gost {|offset=0, defer=0, o=nil, d=nil|
@@ -1075,6 +1073,7 @@ Tapes {
 	rbuf {|mode=0, offset=0, defer=0, o=0, d=0|
 		var buffer = bufs[currentbank].choose; // defaulto to all the same
 		var target = currentgroup; // freeze target in case of defer
+		buffer.postln;
 		#offset, defer = [o?offset, d?defer];
 		{grouplists[target].do({ |pl, index|
 			{
@@ -1087,7 +1086,6 @@ Tapes {
 
 	////
 
-
 	action { |act=nil, value=1, random=0, time=0, offset=0, defer=0, r=nil, t=nil, o=nil, d=nil|
 		var target = currentgroup; // freeze target in case of defer
 		#random, time, offset, defer = [r?random, t?time, o?offset, d?defer];
@@ -1099,7 +1097,16 @@ Tapes {
 		}.defer(defer)
 	}
 
-	trans { |value=1, random=0, time=0, offset=0, defer=0, r=nil, t=nil, o=nil, d=nil|
+	/*trans { |value=1, relative=0, random=0, time=0, offset=0, defer=0, r=nil, t=nil, o=nil, d=nil|
+	//var result = (value * 2.log / 12).exp;
+	if (relative.asBoolean, {
+	this.action(\raterelative, value.midiratio, random, time, offset, defer, r, t, o, d);
+	},{
+	this.action(\rate, value.midiratio, random, time, offset, defer, r, t, o, d);
+	})
+	}*/
+
+	trans { |value=1, relative=0, random=0, time=0, offset=0, defer=0, r=nil, t=nil, o=nil, d=nil|
 		//var result = (value * 2.log / 12).exp;
 		this.action(\rate, value.midiratio, random, time, offset, defer, r, t, o, d);
 	}
@@ -1149,12 +1156,19 @@ Tapes {
 
 	}
 
-	scratch {|target=0, tIn=1, tStay=0.5, tOut=1, offset=0, defer=0, o=nil, d=nil| // boomerang like pitch change
+	warp {|pitch=0, tIn=1, tStay=0.5, tOut=1, offset=0, defer=0, o=nil, d=nil| // boomerang like pitch change
 		var gtarget = currentgroup; // freeze target in case of defer
 		#offset, defer = [o?offset, d?defer];
 		{ grouplists[gtarget].do({ |pl|
-			{pl.scratch(target, tIn, tStay, tOut)}.defer(offset.asFloat.rand)
+			{pl.warp(pitch, tIn, tStay, tOut)}.defer(offset.asFloat.rand)
 		})}.defer(defer)
+	}
+
+	warpto {|value=nil, pitch=0, tIn=1, tStay=0.5, tOut=1, offset=0, defer=0, o=nil, d=nil| // boomerang like pitch change
+		var gtarget = currentgroup; // freeze target in case of defer
+		#offset, defer = [o?offset, d?defer];
+		this.warp(pitch, tIn, tStay, tOut, offset, defer, o, d);
+		this.go(value?(1.0.rand), d:tIn+(tStay/2));
 	}
 
 	dir {|value=1, time=0, offset=0, defer=0, t=nil, o=nil, d=nil|
@@ -1169,9 +1183,14 @@ Tapes {
 		this.action(\bwd, 0, 0, time, offset, defer, nil, t, o, d);
 	}
 
-	out { |ch=0|
+	out { |ch=0, offset=0, defer=0, t=nil, o=nil, d=nil|
 		var target = currentgroup; // freeze target in case of defer
-		grouplists[target].collect(_.out(ch))
+		#offset, defer = [o?offset, d?defer];
+		{
+			{ grouplists[target].do({ |pl|
+				pl.out(ch)
+			})}.defer(offset.asFloat.rand)
+		}.defer(defer)
 	}
 
 	spread { // each tape takes one out chanel
@@ -1211,6 +1230,8 @@ Tapes {
 	pan { |value=0, random=0, time=0, offset=0, defer=0, r=nil, t=nil, o=nil, d=nil|
 		this.action(\pan, value, random, time, offset, defer, r, t, o, d);
 	}
+
+	pinpan {|time=1, range=#[-1,1], jump=0|} // this should move the pan from range[0] to range[1] and backwards in time t and if jump do it suddenly
 
 	outb {|value, offset=0, defer=0, o=0, d=0|
 		this.action(\bgo, value, 0, 0, offset, defer, nil, nil, o, d);
@@ -1309,6 +1330,22 @@ Tapes {
 
 	// TASKS
 	does { ^procs }
+	start {|name, defer=0, d=nil|
+		defer = d?defer;
+		{
+			if (name.isNil, {
+				"-- start all _do".postln;
+				procs.collect(_.kill);
+				procs.collect(_.start);
+			},{
+				name.asArray.do{|na|
+					("-- _do: start"+na+procs[na.asSymbol]).postln;
+					procs.collect(_.kill);
+					procs[na.asSymbol].start;
+				}
+			})
+		}.defer(defer)
+	}
 	restart {|name, defer=0, d=nil|
 		defer = d?defer;
 		{
@@ -1323,16 +1360,30 @@ Tapes {
 			})
 		}.defer(defer)
 	}
+	/*seti {|name, i=0, defer=0, d=nil|
+		defer = d?defer;
+		{
+			if (name.isNil, {
+				"-- set i all _do".postln;
+				procs.collect(_.itercount = i);
+			},{
+				name.asArray.do{|na|
+					("-- _do: set i"+na+procs[na.asSymbol]).postln;
+					try{procs[na.asSymbol].itercount = i};
+				}
+			})
+		}.defer(defer)
+	}*/
 	pause {|name, defer=0, d=nil|
 		defer = d?defer;
 		{
 			if (name.isNil, {
 				"-- pause all _do".postln;
-				procs.collect(_.pause);
+				procs.collect(_.stop);
 			},{
 				name.asArray.do{|na|
 					("-- _do: pause"+na+procs[na.asSymbol]).postln;
-					try{procs[na.asSymbol].pause};
+					try{procs[na.asSymbol].stop};
 				}
 			})
 		}.defer(defer)
@@ -1357,7 +1408,7 @@ Tapes {
 			if (name.isNil, {
 				"-- kill all _do".postln;
 				try {
-					procs.collect(_.stop);
+					procs.collect(_.kill);
 					procs.do{|p|p = nil}; //???
 					procs = Dictionary.new;
 				}
@@ -1366,7 +1417,7 @@ Tapes {
 					("-- _do: killing"+na+procs[na.asSymbol]).postln;
 					try {
 						var proc;
-						procs[na.asSymbol].stop;
+						procs[na.asSymbol].kill;
 						proc = procs.removeAt(na.asSymbol);
 						proc = nil; // ??
 					}{ (name+"does not exist").postln};
@@ -1380,7 +1431,7 @@ Tapes {
 	}
 
 	do {|name="", function, sleep=1, random=0, defer=0, iter=inf, when=true, then,
-		clock=0, verbose=0, s, r, d, i, w, t, c, v|
+		clock=0, verbose=0, tl=0, s, r, d, i, w, t, c, v|
 		sleep = s?sleep; defer=d?defer; iter=i?iter; when=w?when; then=t?then;
 		random=r?random; clock=c?clock; verbose=v?verbose;
 
@@ -1391,7 +1442,7 @@ Tapes {
 			procs[name.asSymbol].random = random;
 			procs[name.asSymbol].verbose = verbose;
 		}, {
-			procs.add(name.asSymbol -> DoTask(name, function, sleep, random, defer, iter, when, then, clock, verbose) )
+			procs.add(name.asSymbol -> DoTask(name, function, sleep, random, defer, iter, when, then, clock, verbose, tl) )
 		});
 
 		^procs[name.asSymbol]
@@ -1448,7 +1499,7 @@ Tapes {
 	}
 
 	dogui { // control do processes
-		var w=Window.new("Current tasks", 275@(30+(procs.size*25))).front;
+		var w=Window.new("Current tasks", 260@(30+35+(procs.size*25))).front;
 		var string;
 		var clean={|data=""| // removes [ and ] from array.asString for displaying it in a statictext
 			var res=data;
@@ -1461,8 +1512,8 @@ Tapes {
 
 		StaticText(w, 90@18).align_(\left).string_("Do").resize_(7);
 		StaticText(w, 75@18).align_(\left).string_("Sleep").resize_(7);
-		StaticText(w, 45@18).align_(\left).string_("Rand").resize_(7);
-		StaticText(w, 45@18).align_(\left).string_("Trig").resize_(7);
+		StaticText(w, 44@18).align_(\left).string_("Rand").resize_(7);
+		StaticText(w, 30@18).align_(\left).string_("Trig").resize_(7);
 		w.view.decorator.nextLine;
 
 		procs.keys.do{|key|
@@ -1480,8 +1531,10 @@ Tapes {
 
 			string = clean.value(procs[key].name);
 
+			procs.postln;
+
 			TextField(w, 75@20) // sleep
-			.string_(string)
+			.string_(procs[key].sleep.asString)
 			.action_({|txt|
 				this.do(key, procs[key].function, txt.value.asArray, procs[key].random); //rebirth task w new sleep
 				bu.value = 0;// display it
@@ -1500,6 +1553,26 @@ Tapes {
 			});
 			w.view.decorator.nextLine;
 		};
+
+		Button(w, 250@20).states_([ // once
+			["pause all", Color.black, Color.grey],
+			["resume all", Color.black, Color.grey]
+		])
+		.action_({|bu|
+			if (bu.value==1, {
+				this.pause;
+			},{
+				this.resume;
+			})
+		});
+
+		Button(w, 250@20).states_([ // once
+			["undo all", Color.green, Color.red]
+		])
+		.action_({|bu|
+			this.undo();
+			w.close;
+		});
 
 
 	}
